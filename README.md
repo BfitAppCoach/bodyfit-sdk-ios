@@ -22,7 +22,7 @@ If you manage dependencies in a `Package.swift` file, add the package there inst
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios", from: "1.0.0")
+    .package(url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios", from: "1.0.1")
 ]
 ```
 
