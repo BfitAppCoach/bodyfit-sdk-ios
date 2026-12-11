@@ -1,0 +1,21 @@
+<!doctype html><html lang="en-US" class="no-js"><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="icon" href="/bodyfit-sdk-ios/favicon.ico"><link rel="mask-icon" href="/bodyfit-sdk-ios/favicon.svg" color="#333333"><title>기록 저장과 다시 계산하기</title><script>var baseUrl = "/bodyfit-sdk-ios/"</script><script defer="defer" src="/bodyfit-sdk-ios/js/chunk-vendors.88e02fc3.js"></script><script defer="defer" src="/bodyfit-sdk-ios/js/index.f7bc5188.js"></script><link href="/bodyfit-sdk-ios/css/index.63be42cf.css" rel="stylesheet"><meta content="측정마다 봉인된 기록으로 보관하고, 사용자의 프로필이 바뀌면 체성분을 다시 계산합니다." name="description"/></head><body data-color-scheme="auto"><noscript><article><section><ul><li><a href="../index.html">Bodyfit</a></li><li><a href="../bodyfit-ko/index.html">한국어 안내</a></li><li>기록 저장과 다시 계산하기</li></ul><p>Article</p><h1>기록 저장과 다시 계산하기</h1><p>측정마다 봉인된 기록으로 보관하고, 사용자의 프로필이 바뀌면 체성분을 다시 계산합니다.</p></section><h2>Overview</h2><p>English: <a href="../storingandrecalculatingresults/index.html">Storing and Recalculating Results</a></p><p>끝난 측정에는 언제나 <a href="../sealedrecord/index.html"><code>SealedRecord</code></a> 가 함께 옵니다. 그 측정의 원본을 암호화한 것입니다. 안에 든 임피던스는 SDK 만 읽을 수 있습니다. 기록이 있으면 언제든 체성분을 다시 계산할 수 있습니다. 예를 들어 사용자가 나이를 고친 뒤에 다시 계산할 수 있습니다. 반면 지어낸 값으로 결과를 계산할 수는 없습니다.</p><h3>기록 저장하기</h3><p><a href="../sealedrecord/bytes/index.html"><code>bytes</code></a> 를 손대지 않고 그대로, 측정한 시각과 함께 저장하세요. 기록에는 시각이 들어 있지 않으므로, 측정이 끝났을 때 앱이 직접 시각을 적어 둡니다.</p><pre class="swift"><code>case .done(_, let record), .rejected(_, let record):
+    let measurement = StoredMeasurement(
+        record: record.bytes.base64EncodedString(),
+        measuredAt: Date())
+    try await server.upload(measurement)
+</code></pre><p>거절된 측정의 기록도 저장하세요. 체중이 들어 있고, 심박수를 측정했다면 심박수도 들어 있습니다.</p><h3>계산하지 않고 체중 읽기</h3><p><a href="../sealedrecord/weightkg/index.html"><code>weightKg</code></a> 와 <a href="../sealedrecord/heartratebeatsperminute/index.html"><code>heartRateBeatsPerMinute</code></a> 는 프로필이 필요 없습니다. 그래서 기록 목록을 보여 줄 때 줄마다 체성분을 계산하지 않고도 이 값을 보여 줄 수 있습니다.</p><pre class="swift"><code>let record = try SealedRecord(bytes: storedBytes)
+cell.textLabel?.text = String(format: "%.\(Metric.weight.decimalPlaces)f kg", record.weightKg)
+</code></pre><p><a href="../sealedrecord/init(bytes:)/index.html"><code>init(bytes:)</code></a> 는 바이트가 손상되었거나 바뀌었으면 <a href="../bodyfiterror/invalidrecord/index.html"><code>BodyfitError.invalidRecord</code></a> 를, 더 새 버전의 SDK 가 만든 기록이면 <a href="../bodyfiterror/unsupportedrecordversion/index.html"><code>BodyfitError.unsupportedRecordVersion</code></a> 을 던집니다.</p><h3>다시 계산하기</h3><p>기록과 사용자의 현재 프로필을 <a href="../bodyfit/calculate(_:profile:)/index.html"><code>calculate(_:profile:)</code></a> 에 넘깁니다. 새 <a href="../bodyresult/index.html"><code>BodyResult</code></a> 가 담긴 <a href="../calculationoutcome/success(_:)/index.html"><code>CalculationOutcome.success(_:)</code></a>, 또는 체성분을 계산하지 못한 이유가 담긴 <a href="../calculationoutcome/rejected(_:)/index.html"><code>CalculationOutcome.rejected(_:)</code></a> 를 돌려줍니다. 같은 기록과 같은 프로필은 언제나 같은 결과를 냅니다.</p><pre class="swift"><code>// 사용자가 나이를 35세에서 36세로 고쳤습니다.
+let profile = Profile(heightCm: 172, age: 36, sex: .male)
+
+for index in history.indices {
+    let record = try SealedRecord(bytes: history[index].recordBytes)
+    switch try AppServices.bodyfit.calculate(record, profile: profile) {
+    case .success(let result):
+        history[index].result = result
+    case .rejected(let reason):
+        history[index].result = nil
+        history[index].rejectionReason = reason
+    }
+}
+</code></pre><p><code>calculate(_:profile:)</code> 는 호출한 스레드에서 실행되고 블루투스를 쓰지 않으므로, 가까이에 바디핏이 없어도 호출할 수 있습니다.</p></article></noscript><div id="app"></div></body></html>

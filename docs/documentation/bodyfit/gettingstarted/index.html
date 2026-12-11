@@ -1,0 +1,210 @@
+<!doctype html><html lang="en-US" class="no-js"><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="icon" href="/bodyfit-sdk-ios/favicon.ico"><link rel="mask-icon" href="/bodyfit-sdk-ios/favicon.svg" color="#333333"><title>Getting Started with Bodyfit</title><script>var baseUrl = "/bodyfit-sdk-ios/"</script><script defer="defer" src="/bodyfit-sdk-ios/js/chunk-vendors.88e02fc3.js"></script><script defer="defer" src="/bodyfit-sdk-ios/js/index.f7bc5188.js"></script><link href="/bodyfit-sdk-ios/css/index.63be42cf.css" rel="stylesheet"><meta content="Add the SDK to your app, find a scale, and measure a person’s body composition." name="description"/></head><body data-color-scheme="auto"><noscript><article><section><ul><li><a href="../index.html">Bodyfit</a></li><li>Getting Started with Bodyfit</li></ul><p>Article</p><h1>Getting Started with Bodyfit</h1><p>Add the SDK to your app, find a scale, and measure a person’s body composition.</p></section><h2>Overview</h2><p>한국어: <a href="../gettingstarted-ko/index.html">바디핏 시작하기</a></p><p>A measurement takes three steps: find a scale, measure the person on it, and save the result. This article walks through each step with Swift concurrency, then shows the same flow with a delegate.</p><h3>Add the SDK to your project</h3><p>Bodyfit supports iOS 15 and later, on iPhone and iPad. Mac Catalyst isn’t supported. Test on a real device: the iOS Simulator has no Bluetooth, so scanning and measuring there throw <a href="../bodyfiterror/bluetoothoff/index.html"><code>BodyfitError.bluetoothOff</code></a>.</p><p>Add the package with Swift Package Manager, or install the framework manually.</p><h4>Swift Package Manager</h4><ol><li><p>In Xcode, choose File &gt; Add Package Dependencies.</p></li><li><p>Enter the package URL: <code>https://github.com/BfitAppCoach/bodyfit-sdk-ios</code></p></li><li><p>Add the Bodyfit library to your app target.</p></li></ol><p>If you manage dependencies in a <code>Package.swift</code> file, add the package there instead:</p><pre class="swift"><code>dependencies: [
+    .package(url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios", from: "1.0.0")
+]
+</code></pre><h4>Manual installation</h4><ol><li><p>Download <code>Bodyfit.xcframework.zip</code> from the <a href="https://github.com/BfitAppCoach/bodyfit-sdk-ios/releases/latest">latest release</a> and unzip it.</p></li><li><p>Drag <code>Bodyfit.xcframework</code> into your Xcode project.</p></li><li><p>In your app target’s General tab, under Frameworks, Libraries, and Embedded Content, set Bodyfit to <b>Embed &amp; Sign</b>.</p></li></ol><h3>Explain why your app uses Bluetooth</h3><p>Add the <code>NSBluetoothAlwaysUsageDescription</code> key to your app’s Info.plist, with a sentence that tells the person why your app needs Bluetooth — for example, “Connects to your Bodyfit scale to measure your body composition.” iOS shows this sentence the first time your app scans or measures. If the person declines, scanning and measuring throw <a href="../bodyfiterror/permissiondenied/index.html"><code>BodyfitError.permissionDenied</code></a>.</p><p>New Xcode projects don’t have an Info.plist file. Add the key in your app target’s Info tab, where it’s listed as “Privacy - Bluetooth Always Usage Description”. Without the key, iOS ends your app the first time it scans or measures.</p><h3>Create the SDK</h3><p>Create one <a href="../bodyfit/index.html"><code>Bodyfit</code></a> for your whole app and keep it.</p><pre class="swift"><code>import Bodyfit
+
+enum AppServices {
+    static let bodyfit = Bodyfit()
+}
+</code></pre><p><code>Bodyfit</code> is <code>Sendable</code>, so this static property compiles in Swift 6. Creating <code>Bodyfit</code> doesn’t ask for Bluetooth permission.</p><h3>Find a scale</h3><p><a href="../bodyfit/scan()/index.html"><code>scan()</code></a> reports each scale it finds once. Scanning has no time limit: it continues until you stop iterating or cancel the task that iterates. <a href="../bodyfiterror/notfound/index.html"><code>BodyfitError.notFound</code></a> applies only to measuring, so your app has to stop scanning itself — for example, after 30 seconds, or when the person picks a scale.</p><pre class="swift"><code>// Stop an earlier scan and its timer first.
+scanTimeoutTask?.cancel()
+scanTask?.cancel()
+
+scanTask = Task {
+    do {
+        for try await scale in AppServices.bodyfit.scan() {
+            scales.append(scale)
+            tableView.reloadData()
+        }
+    } catch let error as BodyfitError {
+        showAlert(for: error)
+    } catch {
+    }
+}
+
+// Scanning doesn't stop by itself. Stop after 30 seconds.
+scanTimeoutTask = Task {
+    try await Task.sleep(nanoseconds: 30_000_000_000)
+    scanTask?.cancel()
+}
+
+// When the person picks a scale:
+scanTimeoutTask?.cancel()
+scanTask?.cancel()
+UserDefaults.standard.set(scale.scaleID, forKey: "scaleID")
+</code></pre><p>When you cancel the task, the stream ends without throwing, so the <code>catch</code> blocks don’t run. Cancel the timer whenever you stop or restart scanning. Otherwise an earlier timer can stop the next scan early.</p><p>A scale can be found while it’s turned on and for about 10 minutes after it turns off. After that, step on the scale briefly to turn it on. A scale with a low battery may not be found until it’s charged. Scanning works only while your app is in the foreground.</p><p>When the person picks a scale, stop scanning, then measure.</p><p>When several scales are nearby, sort them by <a href="../foundscale/rssi/index.html"><code>rssi</code></a> to show the closest one first:</p><pre class="swift"><code>scales.sort { $0.rssi &gt; $1.rssi }
+</code></pre><p>Save the <a href="../foundscale/scaleid/index.html"><code>scaleID</code></a> of the chosen scale. Next time, you can measure with it without scanning.</p><h3>Measure a person</h3><p>Describe the person with a <a href="../profile/index.html"><code>Profile</code></a>, then call <a href="../bodyfit/measure(scaleid:profile:displayunit:)/index.html"><code>measure(scaleID:profile:displayUnit:)</code></a> before they step on the scale. The SDK connects to the scale, turns it on if it’s off, and reports the measurement as it goes.</p><p>The order matters. The scale measures body composition only if the SDK is already connected when the weight settles. If the person steps on first and your app calls <code>measure</code> late, the scale shows only the weight and turns off.</p><pre class="swift"><code>let profile = Profile(heightCm: 172, age: 35, sex: .male)
+
+do {
+    for try await event in AppServices.bodyfit.measure(scaleID: scaleID, profile: profile) {
+        switch event {
+        case .phase(let phase):
+            statusLabel.text = describe(phase)
+        case .weight(let kg, _):
+            weightLabel.text = String(format: "%.\(Metric.weight.decimalPlaces)f kg", kg)
+        case .done(let result, let record):
+            show(result, record: record)
+            save(record)
+        case .rejected(let error, let record):
+            // error tells why body composition couldn't be calculated.
+            showWeightOnly(record.weightKg, reason: error)
+            save(record)
+        @unknown default:
+            break
+        }
+    }
+} catch let error as BodyfitError {
+    showAlert(for: error)
+} catch {
+}
+</code></pre><p><code>MeasureEvent</code> may get new cases in later versions, so the <code>switch</code> ends with <code>@unknown default</code>. The stream throws only <a href="../bodyfiterror/index.html"><code>BodyfitError</code></a>, but its declared error type is <code>Error</code>, so the last <code>catch</code> is needed for the code to compile.</p><p>The last event is either <a href="../measureevent/done(result:record:)/index.html"><code>MeasureEvent.done(result:record:)</code></a> with the full <a href="../bodyresult/index.html"><code>BodyResult</code></a>, or <a href="../measureevent/rejected(error:record:)/index.html"><code>MeasureEvent.rejected(error:record:)</code></a> when body composition couldn’t be calculated. Its <code>error</code> tells why; see <a href="../handlingerrors/index.html">Handling Errors</a> for what to tell the person. A rejected measurement still has the weight, and the heart rate if it was measured, in its record.</p><p>To have the scale show pounds during the measurement, pass <code>displayUnit: .pound</code>. Results are always in kilograms.</p><p>To cancel, stop iterating or cancel the task, for example when the person leaves the screen. If the scale is connected, the SDK tells it to stop measuring and disconnects. The stream ends without throwing, so code after the loop still runs; check <code>Task.isCancelled</code> if it shouldn’t. You can start another measurement right away.</p><h3>Read the result</h3><p>A <a href="../bodyresult/index.html"><code>BodyResult</code></a> has all 27 metrics in <a href="../bodyresult/metrics/index.html"><code>metrics</code></a>, including the weight. Every metric is always present, so you can force-unwrap the lookup.</p><p>Heart rate isn’t a body composition metric, so it’s in the record: <a href="../sealedrecord/heartratebeatsperminute/index.html"><code>heartRateBeatsPerMinute</code></a>. The scale measures heart rate last, while the person keeps holding the handle. If it didn’t finish, the value is <code>nil</code>.</p><pre class="swift"><code>func show(_ result: BodyResult, record: SealedRecord) {
+    weightLabel.text = String(format: "%.\(Metric.weight.decimalPlaces)f kg", result.metrics[.weight]!.value)
+    heartRateLabel.text = record.heartRateBeatsPerMinute.map { "\($0) bpm" } ?? "-"
+
+    // Every metric, in the order of Metric.
+    rows = Metric.allCases.map { metric in
+        let value = result.metrics[metric]!
+        return Row(name: name(of: metric), value: value.value, unit: metric.unit, level: value.level)
+    }
+}
+</code></pre><p>The SDK doesn’t name metrics or levels. Name them in your app, in the languages your app supports.</p><h3>What’s in a result</h3><table><thead><tr><th>Part</th><th>Property</th><th>What it has</th></tr></thead><tbody><tr><td>Metrics</td><td><a href="../bodyresult/metrics/index.html"><code>metrics</code></a></td><td>All 27 metrics. Each <a href="../metricvalue/index.html"><code>MetricValue</code></a> has <code>value</code>, <code>bounds</code>, <code>levelIndex</code>, <code>level</code>, and <code>levels</code>.</td></tr><tr><td>Body type</td><td><a href="../bodyresult/bodytype/index.html"><code>bodyType</code></a></td><td>One of nine body types, judged from body fat percent and muscle mass.</td></tr><tr><td>Daily calories</td><td><a href="../bodyresult/dailycaloriekcal/index.html"><code>dailyCalorieKcal</code></a></td><td>The recommended daily calorie intake, in kcal.</td></tr><tr><td>Segments</td><td><code>segments.leftArm</code>, <code>segments.rightArm</code>, <code>segments.trunk</code>, <code>segments.leftLeg</code>, <code>segments.rightLeg</code></td><td>The <code>fat</code> and <code>muscle</code> of each body segment. Each has <code>kg</code>, <code>percentOfStandard</code>, and <code>level</code>.</td></tr><tr><td>Balance</td><td><code>segments.balance</code></td><td>Six values: <code>muscleArms</code>, <code>muscleLegs</code>, <code>muscleUpperLower</code>, <code>fatArms</code>, <code>fatLegs</code>, and <code>fatUpperLower</code>.</td></tr><tr><td>Weight goals</td><td><a href="../bodyresult/targets/index.html"><code>targets</code></a></td><td><code>idealWeightKg</code>, <code>targetWeightKg</code>, <code>weightChangeKg</code>, <code>fatChangeKg</code>, and <code>muscleChangeKg</code>.</td></tr></tbody></table><p>The heart rate isn’t in the result. It’s in the record, as described above.</p><p>A few things to know when you show them:</p><ul><li><p><a href="../metric/unit/index.html"><code>unit</code></a> is an empty string for six metrics: <a href="../metric/bmi/index.html"><code>Metric.bmi</code></a>, <a href="../metric/visceralfat/index.html"><code>Metric.visceralFat</code></a>, <a href="../metric/bodyage/index.html"><code>Metric.bodyAge</code></a>, <a href="../metric/bodyscore/index.html"><code>Metric.bodyScore</code></a>, <a href="../metric/waisthipratio/index.html"><code>Metric.waistHipRatio</code></a>, and <a href="../metric/skeletalmuscleindex/index.html"><code>Metric.skeletalMuscleIndex</code></a>. Don’t add a space after the number for them.</p></li><li><p>Each value is rounded to its metric’s <a href="../metric/decimalplaces/index.html"><code>decimalPlaces</code></a>. Show it with that many decimal places, as <code>format(_:of:)</code> does in the example below.</p></li><li><p>The <a href="../metric/weight/index.html"><code>Metric.weight</code></a> metric has the same value as <a href="../sealedrecord/weightkg/index.html"><code>weightKg</code></a>.</p></li><li><p>A segment’s <a href="../segmentvalue/percentofstandard/index.html"><code>percentOfStandard</code></a> compares its mass with a standard amount that the SDK works out for this person. 100 means the mass equals the standard amount. Segments have a <code>level</code>, but no <code>bounds</code>.</p></li><li><p>Balance tells how far two sides differ, not which side is larger. <a href="../balance/muscleupperlower/index.html"><code>muscleUpperLower</code></a> and <a href="../balance/fatupperlower/index.html"><code>fatUpperLower</code></a> compare the arms with the legs; the trunk isn’t part of them.</p></li><li><p>In <a href="../weighttargets/index.html"><code>WeightTargets</code></a>, changes are positive to gain and negative to lose. <code>weightChangeKg</code> is <code>fatChangeKg</code> plus <code>muscleChangeKg</code>. <code>muscleChangeKg</code> is never negative, while <code>fatChangeKg</code> can be either.</p></li></ul><p>This example shows every part:</p><pre class="swift"><code>func format(_ value: MetricValue, of metric: Metric) -&gt; String {
+    let number = String(format: "%.\(metric.decimalPlaces)f", value.value)
+    return metric.unit.isEmpty ? number : "\(number) \(metric.unit)"
+}
+
+func describeAll(_ result: BodyResult) -&gt; [String] {
+    var lines: [String] = []
+    for metric in Metric.allCases {
+        let value = result.metrics[metric]!
+        let level = value.level.map { " (\(name(of: $0)))" } ?? ""
+        lines.append("\(name(of: metric)): \(format(value, of: metric))\(level)")
+    }
+    lines.append("Body type: \(name(of: result.bodyType))")
+    lines.append("Daily calories: \(result.dailyCalorieKcal) kcal")
+
+    let segments = result.segments
+    let parts: [(String, Segment)] = [
+        ("Left arm", segments.leftArm), ("Right arm", segments.rightArm), ("Trunk", segments.trunk),
+        ("Left leg", segments.leftLeg), ("Right leg", segments.rightLeg),
+    ]
+    for (partName, segment) in parts {
+        for (kind, value) in [("muscle", segment.muscle), ("fat", segment.fat)] {
+            lines.append(String(format: "%@ %@: %.1f kg, %.0f%% of standard, %@",
+                                partName, kind, value.kg, value.percentOfStandard, name(of: value.level)))
+        }
+    }
+
+    let balance = segments.balance
+    lines.append("Muscle balance: arms \(name(of: balance.muscleArms)), legs \(name(of: balance.muscleLegs)), "
+                 + "arms and legs \(name(of: balance.muscleUpperLower))")
+    lines.append("Fat balance: arms \(name(of: balance.fatArms)), legs \(name(of: balance.fatLegs)), "
+                 + "arms and legs \(name(of: balance.fatUpperLower))")
+
+    let targets = result.targets
+    lines.append(String(format: "Ideal weight: %.1f kg, target weight: %.1f kg",
+                        targets.idealWeightKg, targets.targetWeightKg))
+    lines.append(String(format: "To reach it: %+.1f kg (fat %+.1f kg, muscle %+.1f kg)",
+                        targets.weightChangeKg, targets.fatChangeKg, targets.muscleChangeKg))
+    return lines
+}
+</code></pre><h3>Draw a range bar</h3><p>A metric’s <code>bounds</code> divide its range bar into ranges, and its <code>levels</code> name them:</p><ul><li><p><code>levels</code> has one fewer element than <code>bounds</code>, and <code>levels[levelIndex]</code> is <code>level</code>.</p></li><li><p><a href="../metric/waterpercent/index.html"><code>Metric.waterPercent</code></a> and <a href="../metric/musclepercent/index.html"><code>Metric.musclePercent</code></a> have no judgment. Their <code>bounds</code> and <code>levels</code> are empty, and their <code>levelIndex</code> and <code>level</code> are <code>nil</code>.</p></li><li><p>Read the judgment from <code>level</code> or <code>levelIndex</code>, not by comparing <code>value</code> with <code>bounds</code>.</p></li></ul><p>Draw the ranges at equal widths, and highlight the one at <code>levelIndex</code>. The outer ends can be far apart, for example 0 and 130 kg, so widths in proportion to the bounds make the middle ranges too narrow.</p><pre class="swift"><code>struct RangeBar: View {
+    let value: MetricValue
+
+    var body: some View {
+        // One range per level, all the same width.
+        HStack(spacing: 2) {
+            ForEach(value.levels.indices, id: \.self) { index in
+                VStack {
+                    Rectangle()
+                        .fill(index == value.levelIndex ? Color.accentColor : Color.secondary)
+                        .frame(height: 8)
+                    Text(name(of: value.levels[index]))
+                        .font(.caption)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+</code></pre><h3>Save the record</h3><p>Every finished measurement comes with a <a href="../sealedrecord/index.html"><code>SealedRecord</code></a>. Store its <a href="../sealedrecord/bytes/index.html"><code>bytes</code></a> with the person’s data. When their age or height changes, pass the record to <a href="../bodyfit/calculate(_:profile:)/index.html"><code>calculate(_:profile:)</code></a> to get an updated result without measuring again.</p><pre class="swift"><code>func save(_ record: SealedRecord) {
+    database.insert(measurement: record.bytes, measuredAt: Date())
+}
+</code></pre><h3>Use with SwiftUI</h3><p>Keep the measurement in a main-actor model, start it when the view appears, and cancel it when the view disappears.</p><pre class="swift"><code>import SwiftUI
+import Combine
+import Bodyfit
+
+@MainActor
+final class MeasureModel: ObservableObject {
+    @Published var status = ""
+    @Published var weightKg: Double?
+    private var task: Task&lt;Void, Never&gt;?
+
+    func start(scaleID: String, profile: Profile) {
+        task?.cancel()
+        task = Task {
+            do {
+                for try await event in AppServices.bodyfit.measure(scaleID: scaleID, profile: profile) {
+                    switch event {
+                    case .phase(let phase):
+                        status = describe(phase)
+                    case .weight(let kg, _):
+                        weightKg = kg
+                    case .done(_, let record), .rejected(_, let record):
+                        save(record)
+                    @unknown default:
+                        break
+                    }
+                }
+            } catch let error as BodyfitError {
+                status = message(for: error)
+            } catch {
+            }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+    }
+}
+
+struct MeasureView: View {
+    @StateObject private var model = MeasureModel()
+    let scaleID: String
+    let profile: Profile
+
+    var body: some View {
+        VStack {
+            Text(model.status)
+            Text(model.weightKg.map { String(format: "%.\(Metric.weight.decimalPlaces)f kg", $0) } ?? "-")
+        }
+        // Start measuring when the screen appears.
+        .onAppear { model.start(scaleID: scaleID, profile: profile) }
+        // Cancelling stops the measurement and disconnects from the scale.
+        .onDisappear { model.stop() }
+    }
+}
+</code></pre><p><code>ObservableObject</code> and <code>@Published</code> come from Combine, so import it too. <code>describe(_:)</code> and <code>message(for:)</code> stand for your app’s own text.</p><h3>Use a delegate instead</h3><p>If your app doesn’t use Swift concurrency, call <a href="../bodyfit/startmeasure(scaleid:profile:displayunit:)/index.html"><code>startMeasure(scaleID:profile:displayUnit:)</code></a> and receive the same events through <a href="../bodyfitdelegate/index.html"><code>BodyfitDelegate</code></a>. Delegate methods are called on the main actor.</p><pre class="swift"><code>final class MeasureViewController: UIViewController, BodyfitDelegate {
+    private var measurement: BodyfitTask?
+
+    func startMeasuring(scaleID: String, profile: Profile) {
+        AppServices.bodyfit.delegate = self
+        measurement = AppServices.bodyfit.startMeasure(scaleID: scaleID, profile: profile)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        measurement?.cancel()
+    }
+
+    func bodyfit(_ bodyfit: Bodyfit, didReceive event: MeasureEvent) {
+        // Handle events as in the example above.
+    }
+
+    func bodyfit(_ bodyfit: Bodyfit, didFailMeasureWith error: BodyfitError) {
+        showAlert(for: error)
+    }
+
+    func bodyfit(_ bodyfit: Bodyfit, didFind scale: FoundScale) {}
+    func bodyfit(_ bodyfit: Bodyfit, didFailScanWith error: BodyfitError) {}
+}
+</code></pre></article></noscript><div id="app"></div></body></html>

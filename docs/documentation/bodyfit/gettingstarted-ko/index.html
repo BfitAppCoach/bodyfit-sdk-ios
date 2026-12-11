@@ -1,0 +1,210 @@
+<!doctype html><html lang="en-US" class="no-js"><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="icon" href="/bodyfit-sdk-ios/favicon.ico"><link rel="mask-icon" href="/bodyfit-sdk-ios/favicon.svg" color="#333333"><title>바디핏 시작하기</title><script>var baseUrl = "/bodyfit-sdk-ios/"</script><script defer="defer" src="/bodyfit-sdk-ios/js/chunk-vendors.88e02fc3.js"></script><script defer="defer" src="/bodyfit-sdk-ios/js/index.f7bc5188.js"></script><link href="/bodyfit-sdk-ios/css/index.63be42cf.css" rel="stylesheet"><meta content="앱에 SDK 를 넣고, 바디핏을 찾고, 사용자의 체성분을 측정합니다." name="description"/></head><body data-color-scheme="auto"><noscript><article><section><ul><li><a href="../index.html">Bodyfit</a></li><li><a href="../bodyfit-ko/index.html">한국어 안내</a></li><li>바디핏 시작하기</li></ul><p>Article</p><h1>바디핏 시작하기</h1><p>앱에 SDK 를 넣고, 바디핏을 찾고, 사용자의 체성분을 측정합니다.</p></section><h2>Overview</h2><p>English: <a href="../gettingstarted/index.html">Getting Started with Bodyfit</a></p><p>측정은 세 단계입니다. 바디핏을 찾고, 그 바디핏으로 사용자를 측정하고, 결과를 저장합니다. 이 글은 각 단계를 Swift concurrency 로 설명한 뒤, 같은 흐름을 delegate 로 보여 줍니다.</p><h3>프로젝트에 SDK 넣기</h3><p>바디핏 SDK 는 iOS 15 이상의 iPhone 과 iPad 를 지원합니다. Mac Catalyst 는 지원하지 않습니다. 실제 기기에서 시험하세요. iOS 시뮬레이터에는 블루투스가 없어서, 시뮬레이터에서는 찾기와 측정이 <a href="../bodyfiterror/bluetoothoff/index.html"><code>BodyfitError.bluetoothOff</code></a> 를 던집니다.</p><p>Swift Package Manager 로 패키지를 추가하거나, 프레임워크를 직접 설치합니다.</p><h4>Swift Package Manager</h4><ol><li><p>Xcode 에서 File &gt; Add Package Dependencies 를 고릅니다.</p></li><li><p>패키지 주소를 넣습니다: <code>https://github.com/BfitAppCoach/bodyfit-sdk-ios</code></p></li><li><p>Bodyfit 라이브러리를 앱 타깃에 추가합니다.</p></li></ol><p><code>Package.swift</code> 파일로 의존성을 관리한다면 거기에 패키지를 추가합니다.</p><pre class="swift"><code>dependencies: [
+    .package(url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios", from: "1.0.0")
+]
+</code></pre><h4>직접 설치</h4><ol><li><p><a href="https://github.com/BfitAppCoach/bodyfit-sdk-ios/releases/latest">최신 릴리스</a>에서 <code>Bodyfit.xcframework.zip</code> 을 받아 압축을 풉니다.</p></li><li><p><code>Bodyfit.xcframework</code> 를 Xcode 프로젝트에 끌어다 놓습니다.</p></li><li><p>앱 타깃의 General 탭에서 Frameworks, Libraries, and Embedded Content 아래의 Bodyfit 을 <b>Embed &amp; Sign</b> 으로 설정합니다.</p></li></ol><h3>블루투스를 쓰는 이유 알리기</h3><p>앱의 Info.plist 에 <code>NSBluetoothAlwaysUsageDescription</code> 키를 넣고, 앱이 블루투스를 왜 쓰는지 알려 주는 문장을 적습니다. 예: “체성분을 측정하기 위해 바디핏에 연결합니다.” iOS 는 앱이 처음으로 바디핏을 찾거나 측정할 때 이 문장을 보여 줍니다. 사용자가 거절하면 찾기와 측정이 <a href="../bodyfiterror/permissiondenied/index.html"><code>BodyfitError.permissionDenied</code></a> 를 던집니다.</p><p>새 Xcode 프로젝트에는 Info.plist 파일이 없습니다. 앱 타깃의 Info 탭에 키를 넣으세요. 그곳에서는 “Privacy - Bluetooth Always Usage Description” 으로 보입니다. 이 키가 없으면 앱이 처음 바디핏을 찾거나 측정할 때 iOS 가 앱을 종료합니다.</p><h3>SDK 만들기</h3><p>앱 전체에서 <a href="../bodyfit/index.html"><code>Bodyfit</code></a> 을 하나만 만들어 계속 씁니다.</p><pre class="swift"><code>import Bodyfit
+
+enum AppServices {
+    static let bodyfit = Bodyfit()
+}
+</code></pre><p><code>Bodyfit</code> 은 <code>Sendable</code> 이라 이 static 속성은 Swift 6 에서도 컴파일됩니다. <code>Bodyfit</code> 을 만드는 것만으로는 블루투스 권한을 묻지 않습니다.</p><h3>바디핏 찾기</h3><p><a href="../bodyfit/scan()/index.html"><code>scan()</code></a> 은 찾은 바디핏을 하나씩 한 번만 알려 줍니다. 찾기에는 시간 제한이 없어서, 반복을 멈추거나 반복하는 Task 를 취소할 때까지 계속 찾습니다. <a href="../bodyfiterror/notfound/index.html"><code>BodyfitError.notFound</code></a> 는 측정에만 해당하므로, 찾기는 앱이 직접 멈춰야 합니다. 예를 들어 30초가 지나거나 사용자가 바디핏을 고르면 멈춥니다.</p><pre class="swift"><code>// 앞서 시작한 찾기와 그 타이머를 먼저 멈춥니다.
+scanTimeoutTask?.cancel()
+scanTask?.cancel()
+
+scanTask = Task {
+    do {
+        for try await scale in AppServices.bodyfit.scan() {
+            scales.append(scale)
+            tableView.reloadData()
+        }
+    } catch let error as BodyfitError {
+        showAlert(for: error)
+    } catch {
+    }
+}
+
+// 찾기는 저절로 멈추지 않습니다. 30초 뒤에 멈춥니다.
+scanTimeoutTask = Task {
+    try await Task.sleep(nanoseconds: 30_000_000_000)
+    scanTask?.cancel()
+}
+
+// 사용자가 바디핏을 고르면:
+scanTimeoutTask?.cancel()
+scanTask?.cancel()
+UserDefaults.standard.set(scale.scaleID, forKey: "scaleID")
+</code></pre><p>Task 를 취소하면 스트림은 오류를 던지지 않고 끝나므로, <code>catch</code> 블록은 실행되지 않습니다. 찾기를 멈추거나 다시 시작할 때는 타이머도 함께 취소하세요. 그러지 않으면 앞선 타이머가 다음 찾기를 일찍 멈출 수 있습니다.</p><p>바디핏은 켜져 있는 동안, 그리고 꺼진 뒤 약 10분 동안 찾을 수 있습니다. 그 뒤에는 바디핏에 잠깐 올라서서 켜야 합니다. 배터리가 부족한 바디핏은 충전하기 전까지 찾지 못할 수 있습니다. 찾기는 앱이 화면에 떠 있는 동안에만 동작합니다.</p><p>사용자가 바디핏을 고르면 찾기를 멈춘 뒤 측정하세요.</p><p>가까이에 바디핏이 여러 대 있으면 <a href="../foundscale/rssi/index.html"><code>rssi</code></a> 로 정렬해 가장 가까운 것을 먼저 보여 줍니다.</p><pre class="swift"><code>scales.sort { $0.rssi &gt; $1.rssi }
+</code></pre><p>고른 바디핏의 <a href="../foundscale/scaleid/index.html"><code>scaleID</code></a> 를 저장해 두세요. 다음부터는 찾지 않고 바로 측정할 수 있습니다.</p><h3>사용자 측정하기</h3><p><a href="../profile/index.html"><code>Profile</code></a> 로 사용자를 설명한 뒤, 사용자가 바디핏에 올라서기 전에 <a href="../bodyfit/measure(scaleid:profile:displayunit:)/index.html"><code>measure(scaleID:profile:displayUnit:)</code></a> 를 호출합니다. SDK 가 바디핏에 연결하고, 꺼져 있으면 켜고, 측정이 진행되는 대로 알려 줍니다.</p><p>순서가 중요합니다. 바디핏은 체중이 안정되는 순간에 SDK 가 이미 연결되어 있어야 체성분을 측정합니다. 사용자가 먼저 올라서고 앱이 <code>measure</code> 를 늦게 호출하면, 바디핏은 체중만 보여 주고 꺼집니다.</p><pre class="swift"><code>let profile = Profile(heightCm: 172, age: 35, sex: .male)
+
+do {
+    for try await event in AppServices.bodyfit.measure(scaleID: scaleID, profile: profile) {
+        switch event {
+        case .phase(let phase):
+            statusLabel.text = describe(phase)
+        case .weight(let kg, _):
+            weightLabel.text = String(format: "%.\(Metric.weight.decimalPlaces)f kg", kg)
+        case .done(let result, let record):
+            show(result, record: record)
+            save(record)
+        case .rejected(let error, let record):
+            // error 가 체성분을 계산하지 못한 이유를 알려 줍니다.
+            showWeightOnly(record.weightKg, reason: error)
+            save(record)
+        @unknown default:
+            break
+        }
+    }
+} catch let error as BodyfitError {
+    showAlert(for: error)
+} catch {
+}
+</code></pre><p><code>MeasureEvent</code> 는 뒤 판에서 경우가 늘 수 있어 <code>switch</code> 를 <code>@unknown default</code> 로 끝냅니다. 스트림은 <a href="../bodyfiterror/index.html"><code>BodyfitError</code></a> 만 던지지만 선언된 오류 타입이 <code>Error</code> 라서, 컴파일되려면 마지막 <code>catch</code> 가 필요합니다.</p><p>마지막 이벤트는 둘 중 하나입니다. 전체 <a href="../bodyresult/index.html"><code>BodyResult</code></a> 가 담긴 <a href="../measureevent/done(result:record:)/index.html"><code>MeasureEvent.done(result:record:)</code></a>, 또는 체성분을 계산하지 못했을 때의 <a href="../measureevent/rejected(error:record:)/index.html"><code>MeasureEvent.rejected(error:record:)</code></a> 입니다. 그 <code>error</code> 가 이유를 알려 줍니다. 사용자에게 무엇을 알릴지는 <a href="../handlingerrors-ko/index.html">오류 다루기</a> 를 참고하세요. 거절된 측정도 기록에 체중이 들어 있고, 심박수를 측정했다면 심박수도 들어 있습니다.</p><p>측정하는 동안 바디핏 화면에 파운드로 보이게 하려면 <code>displayUnit: .pound</code> 를 넘기세요. 결과는 늘 킬로그램입니다.</p><p>취소하려면 반복을 멈추거나 작업을 취소합니다. 예를 들어 사용자가 화면을 떠날 때입니다. 바디핏에 연결되어 있으면 SDK 가 측정을 멈추게 한 뒤 연결을 끊습니다. 스트림은 오류를 던지지 않고 끝나므로 반복문 다음 코드가 그대로 실행됩니다. 실행되면 안 되는 코드라면 <code>Task.isCancelled</code> 를 확인하세요. 다른 측정은 바로 시작할 수 있습니다.</p><h3>결과 읽기</h3><p><a href="../bodyresult/index.html"><code>BodyResult</code></a> 의 <a href="../bodyresult/metrics/index.html"><code>metrics</code></a> 에 체중을 포함한 27개 지표가 모두 들어 있습니다. 모든 지표가 늘 있으므로 꺼낸 값을 <code>!</code> 로 바로 풀어 써도 됩니다.</p><p>심박수는 체성분 지표가 아니라서 기록에 있습니다: <a href="../sealedrecord/heartratebeatsperminute/index.html"><code>heartRateBeatsPerMinute</code></a>. 바디핏은 심박수를 맨 마지막에, 사용자가 손잡이를 계속 잡고 있는 동안 측정합니다. 끝까지 측정하지 못했으면 값은 <code>nil</code> 입니다.</p><pre class="swift"><code>func show(_ result: BodyResult, record: SealedRecord) {
+    weightLabel.text = String(format: "%.\(Metric.weight.decimalPlaces)f kg", result.metrics[.weight]!.value)
+    heartRateLabel.text = record.heartRateBeatsPerMinute.map { "\($0) bpm" } ?? "-"
+
+    // 모든 지표, Metric 순서대로.
+    rows = Metric.allCases.map { metric in
+        let value = result.metrics[metric]!
+        return Row(name: name(of: metric), value: value.value, unit: metric.unit, level: value.level)
+    }
+}
+</code></pre><p>SDK 는 지표나 판정의 이름을 주지 않습니다. 앱이 지원하는 언어로 앱에서 이름을 붙이세요.</p><h3>결과에 든 것</h3><table><thead><tr><th>부분</th><th>속성</th><th>담긴 것</th></tr></thead><tbody><tr><td>지표</td><td><a href="../bodyresult/metrics/index.html"><code>metrics</code></a></td><td>27개 지표 전부. <a href="../metricvalue/index.html"><code>MetricValue</code></a> 마다 <code>value</code>, <code>bounds</code>, <code>levelIndex</code>, <code>level</code>, <code>levels</code> 가 있습니다.</td></tr><tr><td>체형</td><td><a href="../bodyresult/bodytype/index.html"><code>bodyType</code></a></td><td>체지방률과 근육량으로 판정한 아홉 가지 체형 중 하나.</td></tr><tr><td>하루 권장 열량</td><td><a href="../bodyresult/dailycaloriekcal/index.html"><code>dailyCalorieKcal</code></a></td><td>하루 권장 섭취 열량(kcal).</td></tr><tr><td>부위</td><td><code>segments.leftArm</code>, <code>segments.rightArm</code>, <code>segments.trunk</code>, <code>segments.leftLeg</code>, <code>segments.rightLeg</code></td><td>부위마다 <code>fat</code> 과 <code>muscle</code>. 각각 <code>kg</code>, <code>percentOfStandard</code>, <code>level</code> 이 있습니다.</td></tr><tr><td>균형</td><td><code>segments.balance</code></td><td>여섯 값: <code>muscleArms</code>, <code>muscleLegs</code>, <code>muscleUpperLower</code>, <code>fatArms</code>, <code>fatLegs</code>, <code>fatUpperLower</code>.</td></tr><tr><td>체중 목표</td><td><a href="../bodyresult/targets/index.html"><code>targets</code></a></td><td><code>idealWeightKg</code>, <code>targetWeightKg</code>, <code>weightChangeKg</code>, <code>fatChangeKg</code>, <code>muscleChangeKg</code>.</td></tr></tbody></table><p>심박수는 결과에 없습니다. 위에서 설명한 대로 기록에 있습니다.</p><p>보여 줄 때 알아 둘 것:</p><ul><li><p>지표 여섯 개는 <a href="../metric/unit/index.html"><code>unit</code></a> 이 빈 문자열입니다: <a href="../metric/bmi/index.html"><code>Metric.bmi</code></a>, <a href="../metric/visceralfat/index.html"><code>Metric.visceralFat</code></a>, <a href="../metric/bodyage/index.html"><code>Metric.bodyAge</code></a>, <a href="../metric/bodyscore/index.html"><code>Metric.bodyScore</code></a>, <a href="../metric/waisthipratio/index.html"><code>Metric.waistHipRatio</code></a>, <a href="../metric/skeletalmuscleindex/index.html"><code>Metric.skeletalMuscleIndex</code></a>. 이 지표는 숫자 뒤에 공백을 붙이지 마세요.</p></li><li><p>값은 지표의 <a href="../metric/decimalplaces/index.html"><code>decimalPlaces</code></a> 자릿수로 반올림돼 있습니다. 아래 예제의 <code>format(_:of:)</code> 처럼 그 자릿수만큼 소수를 보여 주세요.</p></li><li><p><a href="../metric/weight/index.html"><code>Metric.weight</code></a> 지표의 값은 <a href="../sealedrecord/weightkg/index.html"><code>weightKg</code></a> 와 같습니다.</p></li><li><p>부위의 <a href="../segmentvalue/percentofstandard/index.html"><code>percentOfStandard</code></a> 는 그 부위의 양을 SDK 가 이 사용자에 맞춰 정한 표준량과 비교한 값입니다. 100 이면 표준량과 같습니다. 부위에는 <code>level</code> 은 있지만 <code>bounds</code> 는 없습니다.</p></li><li><p>균형은 두 쪽이 얼마나 차이 나는지를 알려 주며, 어느 쪽이 더 큰지는 알려 주지 않습니다. <a href="../balance/muscleupperlower/index.html"><code>muscleUpperLower</code></a> 와 <a href="../balance/fatupperlower/index.html"><code>fatUpperLower</code></a> 는 팔과 다리를 비교하며, 몸통은 들어가지 않습니다.</p></li><li><p><a href="../weighttargets/index.html"><code>WeightTargets</code></a> 의 변화량은 늘려야 하면 양수, 줄여야 하면 음수입니다. <code>weightChangeKg</code> 는 <code>fatChangeKg</code> 와 <code>muscleChangeKg</code> 를 더한 값입니다. <code>muscleChangeKg</code> 는 음수가 되지 않고, <code>fatChangeKg</code> 는 양수도 음수도 될 수 있습니다.</p></li></ul><p>다음 예제는 모든 부분을 보여 줍니다.</p><pre class="swift"><code>func format(_ value: MetricValue, of metric: Metric) -&gt; String {
+    let number = String(format: "%.\(metric.decimalPlaces)f", value.value)
+    return metric.unit.isEmpty ? number : "\(number) \(metric.unit)"
+}
+
+func describeAll(_ result: BodyResult) -&gt; [String] {
+    var lines: [String] = []
+    for metric in Metric.allCases {
+        let value = result.metrics[metric]!
+        let level = value.level.map { " (\(name(of: $0)))" } ?? ""
+        lines.append("\(name(of: metric)): \(format(value, of: metric))\(level)")
+    }
+    lines.append("체형: \(name(of: result.bodyType))")
+    lines.append("하루 권장 열량: \(result.dailyCalorieKcal) kcal")
+
+    let segments = result.segments
+    let parts: [(String, Segment)] = [
+        ("왼팔", segments.leftArm), ("오른팔", segments.rightArm), ("몸통", segments.trunk),
+        ("왼다리", segments.leftLeg), ("오른다리", segments.rightLeg),
+    ]
+    for (partName, segment) in parts {
+        for (kind, value) in [("근육", segment.muscle), ("지방", segment.fat)] {
+            lines.append(String(format: "%@ %@: %.1f kg, 표준의 %.0f%%, %@",
+                                partName, kind, value.kg, value.percentOfStandard, name(of: value.level)))
+        }
+    }
+
+    let balance = segments.balance
+    lines.append("근육 균형: 팔 \(name(of: balance.muscleArms)), 다리 \(name(of: balance.muscleLegs)), "
+                 + "팔과 다리 \(name(of: balance.muscleUpperLower))")
+    lines.append("지방 균형: 팔 \(name(of: balance.fatArms)), 다리 \(name(of: balance.fatLegs)), "
+                 + "팔과 다리 \(name(of: balance.fatUpperLower))")
+
+    let targets = result.targets
+    lines.append(String(format: "이상 체중: %.1f kg, 목표 체중: %.1f kg",
+                        targets.idealWeightKg, targets.targetWeightKg))
+    lines.append(String(format: "목표까지: %+.1f kg (지방 %+.1f kg, 근육 %+.1f kg)",
+                        targets.weightChangeKg, targets.fatChangeKg, targets.muscleChangeKg))
+    return lines
+}
+</code></pre><h3>구간 막대 그리기</h3><p>지표의 <code>bounds</code> 는 구간 막대를 칸으로 나누고, <code>levels</code> 는 칸마다 이름을 붙입니다.</p><ul><li><p><code>levels</code> 는 <code>bounds</code> 보다 하나 적고, <code>levels[levelIndex]</code> 가 <code>level</code> 입니다.</p></li><li><p><a href="../metric/waterpercent/index.html"><code>Metric.waterPercent</code></a> 와 <a href="../metric/musclepercent/index.html"><code>Metric.musclePercent</code></a> 는 판정이 없습니다. <code>bounds</code> 와 <code>levels</code> 가 비어 있고, <code>levelIndex</code> 와 <code>level</code> 은 <code>nil</code> 입니다.</p></li><li><p>판정은 <code>value</code> 를 <code>bounds</code> 와 비교하지 말고 <code>level</code> 이나 <code>levelIndex</code> 로 읽으세요.</p></li></ul><p>칸은 모두 같은 너비로 그리고, <code>levelIndex</code> 의 칸을 강조하세요. 양 끝 값은 0 과 130 kg 처럼 멀리 떨어질 수 있어서, 칸 너비를 값에 비례하게 그리면 가운데 칸이 너무 좁아집니다.</p><pre class="swift"><code>struct RangeBar: View {
+    let value: MetricValue
+
+    var body: some View {
+        // 판정마다 칸 하나, 모두 같은 너비.
+        HStack(spacing: 2) {
+            ForEach(value.levels.indices, id: \.self) { index in
+                VStack {
+                    Rectangle()
+                        .fill(index == value.levelIndex ? Color.accentColor : Color.secondary)
+                        .frame(height: 8)
+                    Text(name(of: value.levels[index]))
+                        .font(.caption)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+</code></pre><h3>기록 저장하기</h3><p>끝난 측정에는 언제나 <a href="../sealedrecord/index.html"><code>SealedRecord</code></a> 가 함께 옵니다. 그 <a href="../sealedrecord/bytes/index.html"><code>bytes</code></a> 를 사용자의 데이터와 함께 저장하세요. 나중에 나이나 키가 바뀌면 기록을 <a href="../bodyfit/calculate(_:profile:)/index.html"><code>calculate(_:profile:)</code></a> 에 넘겨, 다시 측정하지 않고 새 결과를 받을 수 있습니다.</p><pre class="swift"><code>func save(_ record: SealedRecord) {
+    database.insert(measurement: record.bytes, measuredAt: Date())
+}
+</code></pre><h3>SwiftUI 에서 쓰기</h3><p>측정은 메인 액터 모델에 두고, 뷰가 나타날 때 시작해 뷰가 사라질 때 취소합니다.</p><pre class="swift"><code>import SwiftUI
+import Combine
+import Bodyfit
+
+@MainActor
+final class MeasureModel: ObservableObject {
+    @Published var status = ""
+    @Published var weightKg: Double?
+    private var task: Task&lt;Void, Never&gt;?
+
+    func start(scaleID: String, profile: Profile) {
+        task?.cancel()
+        task = Task {
+            do {
+                for try await event in AppServices.bodyfit.measure(scaleID: scaleID, profile: profile) {
+                    switch event {
+                    case .phase(let phase):
+                        status = describe(phase)
+                    case .weight(let kg, _):
+                        weightKg = kg
+                    case .done(_, let record), .rejected(_, let record):
+                        save(record)
+                    @unknown default:
+                        break
+                    }
+                }
+            } catch let error as BodyfitError {
+                status = message(for: error)
+            } catch {
+            }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+    }
+}
+
+struct MeasureView: View {
+    @StateObject private var model = MeasureModel()
+    let scaleID: String
+    let profile: Profile
+
+    var body: some View {
+        VStack {
+            Text(model.status)
+            Text(model.weightKg.map { String(format: "%.\(Metric.weight.decimalPlaces)f kg", $0) } ?? "-")
+        }
+        // 화면이 나타나면 측정을 시작합니다.
+        .onAppear { model.start(scaleID: scaleID, profile: profile) }
+        // 취소하면 측정을 멈추고 바디핏과 연결을 끊습니다.
+        .onDisappear { model.stop() }
+    }
+}
+</code></pre><p><code>ObservableObject</code> 와 <code>@Published</code> 는 Combine 에 있으므로 Combine 도 import 합니다. <code>describe(_:)</code> 와 <code>message(for:)</code> 는 앱이 직접 만드는 문구를 뜻합니다.</p><h3>delegate 로 쓰기</h3><p>앱이 Swift concurrency 를 쓰지 않는다면 <a href="../bodyfit/startmeasure(scaleid:profile:displayunit:)/index.html"><code>startMeasure(scaleID:profile:displayUnit:)</code></a> 를 호출하고 같은 이벤트를 <a href="../bodyfitdelegate/index.html"><code>BodyfitDelegate</code></a> 로 받습니다. delegate 메서드는 메인 액터에서 호출됩니다.</p><pre class="swift"><code>final class MeasureViewController: UIViewController, BodyfitDelegate {
+    private var measurement: BodyfitTask?
+
+    func startMeasuring(scaleID: String, profile: Profile) {
+        AppServices.bodyfit.delegate = self
+        measurement = AppServices.bodyfit.startMeasure(scaleID: scaleID, profile: profile)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        measurement?.cancel()
+    }
+
+    func bodyfit(_ bodyfit: Bodyfit, didReceive event: MeasureEvent) {
+        // 위 예제와 같이 이벤트를 처리합니다.
+    }
+
+    func bodyfit(_ bodyfit: Bodyfit, didFailMeasureWith error: BodyfitError) {
+        showAlert(for: error)
+    }
+
+    func bodyfit(_ bodyfit: Bodyfit, didFind scale: FoundScale) {}
+    func bodyfit(_ bodyfit: Bodyfit, didFailScanWith error: BodyfitError) {}
+}
+</code></pre></article></noscript><div id="app"></div></body></html>
