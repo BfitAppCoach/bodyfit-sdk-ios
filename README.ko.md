@@ -22,7 +22,7 @@
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios", from: "1.0.1")
+    .package(url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios", from: "1.1.0")
 ]
 ```
 
