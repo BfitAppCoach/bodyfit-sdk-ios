@@ -10,8 +10,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "Bodyfit",
-            url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios/releases/download/v1.1.0/Bodyfit.xcframework.zip",
-            checksum: "31f3f6dac5f4a562e55eb76faadf354d7d077b36a0afdafe61ceabb188b0d9d9"
+            url: "https://github.com/BfitAppCoach/bodyfit-sdk-ios/releases/download/v1.2.0/Bodyfit.xcframework.zip",
+            checksum: "9cdb51f8de09e0e138c66e8a0f639fffbc7226b78378acbae282f4dccdb0ce4d"
         )
     ]
 )
